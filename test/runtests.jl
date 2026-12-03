@@ -1,3 +1,5 @@
-using TestItemRunner
+using TestItemRunner, SelectiveTests
 
-@run_package_tests()
+selection = ExactSelection(parse_item_keys(ARGS); root=dirname(@__DIR__))
+@run_package_tests filter=selection
+validate_selection(selection)

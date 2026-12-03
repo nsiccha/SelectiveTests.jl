@@ -1,12 +1,13 @@
 name = "SelectiveTests"
 uuid = "18e2138f-de80-4938-8692-73036667e34d"
 authors = ["nsiccha"]
-version = "0.1.0"
+version = "0.1.1"
 
 [deps]
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
 
 [compat]
+TOML = "1"
 TestItemRunner = "1"
 julia = "1.6"
