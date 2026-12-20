@@ -31,14 +31,17 @@ end
     c = (filename=a.filename, name="other", tags=[:fast])
     keys = ["test\\a.jl::same", "test/a.jl::same", "test/b.jl::same"]
     before = copy(keys)
-    calls = String[]
-    selection = ExactSelection(keys; root=root, filter=item -> begin
-        push!(calls, item.name)
-        :fast in item.tags
-    end)
-    @test selection(a)
-    @test !selection(b)
-    @test !selection(c)
+    # Construct and use the selector in one function, without a top-level world change.
+    function select_fast(keys, root, items)
+        calls = String[]
+        selection = ExactSelection(keys; root=root, filter=item -> begin
+            push!(calls, item.name)
+            :fast in item.tags
+        end)
+        return selection, calls, filter(selection, items)
+    end
+    selection, calls, chosen = select_fast(keys, root, [a, b, c])
+    @test chosen == [a]
     @test calls == ["same", "same", "other"]
     @test keys == before
     empty!(keys)

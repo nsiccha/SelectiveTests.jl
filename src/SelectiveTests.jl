@@ -11,6 +11,8 @@ export run_selected, run_selection_subprocess
 export with_server_subprocess
 export item_key, parse_item_keys, ExactSelection, validate_selection
 
+_relslash(root, path) = replace(relpath(path, root), '\\' => '/')
+
 include("servers.jl")
 include("items.jl")
 
@@ -225,7 +227,7 @@ function _mentioning(pkgdir::AbstractString, testfiles::Vector{String},
     for f in testfiles
         text = read(f, String)
         any(n -> occursin(n, text), needles) || continue
-        push!(out, replace(relpath(f, pkgdir), '\\' => '/'))
+        push!(out, _relslash(pkgdir, f))
     end
     return out
 end
@@ -259,8 +261,6 @@ function cov_has_hits(path::AbstractString)::Bool
     end
     return false
 end
-
-_relslash(pkgdir, f) = replace(relpath(f, pkgdir), '\\' => '/')
 
 """
     collect_src_hits(pkgdir) -> Set{String}
