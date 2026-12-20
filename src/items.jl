@@ -11,7 +11,7 @@ function item_key(filename::AbstractString, name::AbstractString; root::Abstract
     file = replace(String(filename), '\\' => '/')
     base = abspath(root)
     path = isabspath(file) ? file : joinpath(base, file)
-    return replace(relpath(path, base), '\\' => '/') * "::" * name
+    return _relslash(base, path) * "::" * name
 end
 
 item_key(item; root::AbstractString) = item_key(string(item.filename), item.name; root=root)
