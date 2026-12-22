@@ -36,24 +36,34 @@ them. Only the file part is normalized when constructing the selection.
 """
 function parse_item_keys(args; flag::AbstractString="--test-item")
     isempty(flag) && throw(ArgumentError("SelectiveTests: flag must not be empty"))
-    prefix = flag * "="
-    keys = String[]
-    pending = false
-    for arg in args
-        if pending
-            startswith(arg, "--") &&
-                throw(ArgumentError("SelectiveTests: missing file::name value for $flag"))
-            push!(keys, String(arg))
-            pending = false
-        elseif arg == flag
-            pending = true
-        elseif startswith(arg, prefix)
-            push!(keys, String(chop(arg; head=length(prefix), tail=0)))
-        end
-    end
-    pending && throw(ArgumentError("SelectiveTests: missing file::name value for $flag"))
+    keys = _take_flags(args, (flag,); value="file::name value")[1][flag]
     foreach(_item_parts, keys)
     return keys
+end
+
+# Take every `flag=value` and `flag value` out of `args`: return the values of
+# each of `flags`, and the arguments that belong to none of them.
+function _take_flags(args, flags; value::AbstractString="value")
+    values = Dict{String,Vector{String}}(flag => String[] for flag in flags)
+    others = String[]
+    pending = nothing
+    for arg in args
+        parts = split(arg, '='; limit=2)
+        if pending !== nothing
+            startswith(arg, "--") && break
+            push!(values[pending], arg)
+            pending = nothing
+        elseif !haskey(values, parts[1])
+            push!(others, arg)
+        elseif length(parts) == 1
+            pending = String(arg)
+        else
+            push!(values[parts[1]], parts[2])
+        end
+    end
+    pending === nothing ||
+        throw(ArgumentError("SelectiveTests: missing $value for $pending"))
+    return values, others
 end
 
 _all_items(item) = true

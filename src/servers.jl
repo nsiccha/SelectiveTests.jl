@@ -9,10 +9,10 @@ Spawn `cmd` as a subprocess, poll `ready()` until it returns `true`, run `f()`,
 then terminate the server (SIGTERM, SIGKILL after 5 s grace) and return `f()`'s
 value. `ready` exceptions count as not-ready. Errors — after killing the
 server — when `ready` never holds within `timeout` seconds, or when the server
-exits early (its exit code is in the message). `env` (pairs) augments the child
-environment; `JULIA_LOAD_PATH` defaults to the Pkg.test-safe `@:@stdlib` pin
-unless overridden there. Stdio is inherited by default so a failed boot stays
-diagnosable.
+exits early (its exit code is in the message; 128 + n for signal n). `env`
+(pairs) augments the child environment; `JULIA_LOAD_PATH` defaults to the
+Pkg.test-safe `@:@stdlib` pin unless overridden there. Stdio is inherited by
+default so a failed boot stays diagnosable.
 """
 function with_server_subprocess(f::Function, cmd::Cmd;
         ready::Function,
@@ -20,59 +20,27 @@ function with_server_subprocess(f::Function, cmd::Cmd;
         dir::AbstractString=pwd(),
         env::Vector{Pair{String,String}}=Pair{String,String}[],
         out::IO=stderr, err::IO=stderr)
-    # setenv REPLACES the child environment (no implicit inherit), so merge the
-    # caller env explicitly: a server needs the caller's vars (the KB fixture
-    # server refuses to boot without KB_AGENTS_STATE_DIR). The load-path pin
-    # and `env` win over inherited values.
-    envdict = Dict{String,String}(k => v for (k, v) in ENV)
-    for (k, v) in _child_env()
-        envdict[k] = v
-    end
-    for (k, v) in env
-        envdict[k] = v
-    end
-    proc = run(setenv(cmd, envdict; dir=dir), devnull, out, err; wait=false)
-    t0 = time()
-    while true
-        up = try
-            ready()
-        catch
-            false
-        end
-        up === true && break
-        if !process_running(proc)
-            code = try
-                proc.exitcode
-            catch
-                "unknown"
-            end
-            try wait(proc) catch end
-            error("SelectiveTests: server exited before becoming ready (exit $code): $cmd")
-        end
-        if time() - t0 >= timeout
-            _terminate(proc)
-            error("SelectiveTests: server never became ready within $(timeout)s: $cmd")
-        end
-        sleep(poll)
-    end
+    proc = _start(cmd; dir=dir, env=env, out=out, err=err)
     try
+        deadline = time() + timeout
+        while !_is_ready(ready)
+            process_running(proc) ||
+                error("SelectiveTests: server exited before becoming ready (exit $(_exit_code(proc))): $cmd")
+            time() < deadline ||
+                error("SelectiveTests: server never became ready within $(timeout)s: $cmd")
+            sleep(poll)
+        end
         return f()
     finally
         _terminate(proc)
     end
 end
 
-function _terminate(proc::Base.Process; grace::Real=5)
-    if process_running(proc)
-        try kill(proc) catch end
-        t0 = time()
-        while process_running(proc) && time() - t0 < grace
-            sleep(0.05)
-        end
-        if process_running(proc)
-            try kill(proc, Base.Libc.SIGKILL) catch end
-        end
+function _is_ready(ready::Function)::Bool
+    try
+        return ready() === true
+    catch err
+        err isa InterruptException && rethrow()
+        return false
     end
-    try wait(proc) catch end
-    return nothing
 end
