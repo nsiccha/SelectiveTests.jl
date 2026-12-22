@@ -490,8 +490,9 @@ Union of the reference signal and the coverage map (default
 
 When package source changed, a `:subset` also contains every test the map cannot
 clear, with a note: tests it skipped, that failed while measured, or that are
-new or changed since the map's commit. The map does not track source changes
-since then, so rebuild it as the code moves.
+new or changed since the map's commit. A note says when that commit is not in
+the repository, so that changed tests cannot be told apart. The map does not
+track source changes since its commit, so rebuild it as the code moves.
 """
 function select_affected(pkgdir::AbstractString, changed::ChangedFiles;
                          map_path::AbstractString=joinpath(pkgdir, "test", "SelectiveTests-map.toml"),
@@ -508,6 +509,9 @@ function select_affected(pkgdir::AbstractString, changed::ChangedFiles;
     source_changed = any(p -> _may_load(p, roots),
                          Iterators.flatten((changed.modified, changed.added)))
     sel.kind == :subset && source_changed || return sel
+    _resolves(pkgdir, cov.generated_at_commit) ||
+        push!(mynotes, "the coverage map's commit \"$(cov.generated_at_commit)\" is not in " *
+                       "this repository — tests changed since then are not added")
     unmeasured = setdiff(_unmeasured(pkgdir, cov), sel.files)
     isempty(unmeasured) && return sel
     push!(mynotes, "not measured by the coverage map, selected too: " * join(unmeasured, ", "))

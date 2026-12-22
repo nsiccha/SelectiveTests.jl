@@ -43,6 +43,8 @@ end
     sel = select_affected(dir, changed_files(dir))
     @test sel.kind == :subset
     @test sel.files == ["test/a.jl", "test/b.jl"]
+    # "c" is no commit here, so nothing tells which tests changed since.
+    @test any(n -> occursin("commit \"c\" is not in", n), sel.notes)
 end
 
 @testitem "orphan downgraded by coverage" setup=[Repos] begin
