@@ -5,7 +5,7 @@ using TOML, TestItemRunner
 export SuiteKind, TestItemSuite, TestSetSuite, FixtureSuite, UnknownSuite
 export ChangedFiles, Selection
 export detect_suite, changed_files, select_reference
-export CoverageMap, cov_has_hits, collect_src_hits
+export CoverageMap
 export build_map, load_map, save_map, select_coverage, select_affected
 export run_selected, run_selection_subprocess
 export with_server_subprocess
@@ -317,50 +317,6 @@ struct CoverageMap
     map::Dict{String,Vector{String}}
     skipped::Vector{String}
     failures::Vector{String}
-end
-
-"""
-    cov_has_hits(path) -> Bool
-
-Whether a `.cov` file records at least one executed line (a count starting
-with 1–9; `0` and `-` lines do not count).
-"""
-function cov_has_hits(path::AbstractString)::Bool
-    for line in eachline(path)
-        s = lstrip(line)
-        isempty(s) && continue
-        c = first(s)
-        ('1' <= c <= '9') && return true
-    end
-    return false
-end
-
-"""
-    collect_src_hits(pkgdir) -> Set{String}
-
-Scan `src/**/*.cov` plus root-level `*.cov` for files with hits and return
-the covered repo-relative `.jl` paths.
-"""
-function collect_src_hits(pkgdir::AbstractString)::Set{String}
-    hits = Set{String}()
-    cands = String[]
-    srcdir = joinpath(pkgdir, "src")
-    if isdir(srcdir)
-        for (root, _, files) in walkdir(srcdir), f in files
-            endswith(f, ".cov") && push!(cands, joinpath(root, f))
-        end
-    end
-    for f in readdir(pkgdir)
-        full = joinpath(pkgdir, f)
-        endswith(f, ".cov") && isfile(full) && push!(cands, full)
-    end
-    for c in cands
-        m = match(r"^(.+\.jl)\.[^.]+\.cov$", basename(c))
-        m === nothing && continue
-        cov_has_hits(c) || continue
-        push!(hits, _relslash(pkgdir, joinpath(dirname(c), m.captures[1])))
-    end
-    return hits
 end
 
 function save_map(path::AbstractString, cov::CoverageMap)::String

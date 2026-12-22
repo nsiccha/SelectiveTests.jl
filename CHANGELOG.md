@@ -30,6 +30,8 @@ Also:
   replaces a rule that only knew `skills/<name>/`.
 - `build_map` records extensions, path dependencies and test helpers as well. It
   no longer writes `.cov` files or deletes them from the package and the depot.
+- Remove `cov_has_hits` and `collect_src_hits`, which read `.cov` files. Nothing
+  uses them since `build_map` stopped writing such files.
 - Child processes inherit the caller's environment everywhere, including one set
   on the server command.
 

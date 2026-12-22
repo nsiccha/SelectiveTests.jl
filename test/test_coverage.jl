@@ -1,21 +1,3 @@
-@testitem "cov file parsing" setup=[Repos] begin
-    dir = mktempdir()
-    write(joinpath(dir, "hit.cov"), "        1 f() = 1\n        - # comment\n        0 g() = 2\n")
-    write(joinpath(dir, "miss.cov"), "        - # comment\n        0 g() = 2\n")
-    @test cov_has_hits(joinpath(dir, "hit.cov"))
-    @test !cov_has_hits(joinpath(dir, "miss.cov"))
-end
-
-@testitem "collect src hits" setup=[Repos] begin
-    dir = mktempdir()
-    mkpath(joinpath(dir, "src"))
-    write(joinpath(dir, "src", "a.jl.111.cov"), "        3 f() = 1\n")
-    write(joinpath(dir, "src", "b.jl.222.cov"), "        0 g() = 2\n")
-    write(joinpath(dir, "test", "x.jl") |> dirname |> d -> (mkpath(joinpath(dir, "test")); joinpath(dir, "test", "x.jl.333.cov")),
-        "        9 @test true\n")
-    @test collect_src_hits(dir) == Set(["src/a.jl"])
-end
-
 @testitem "map save/load roundtrip" setup=[Repos] begin
     cov = CoverageMap("abc123", "12345",
                       Dict("test/a.jl" => ["src/x.jl"], "test/b.jl" => String[]),
