@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.1.2
+
+Runs that tested nothing no longer pass:
+
+- `run_selection_subprocess` returned exit code 0 for a run that was killed or
+  timed out. It now returns 128 + the signal, or 124 after its timeout.
+- `run_selected` and `run_selection_subprocess` fail for an empty file list and
+  for files without test items. `run_selected` also throws inside another
+  testset on Julia 1.13.
+- `with_server_subprocess` kills a server that ignores SIGTERM. The escalation
+  named a signal constant that does not exist, so it silently did nothing.
+
+Selections cover changes they used to miss:
+
+- Extensions, build scripts and non-Julia files under `src/`, files that package
+  source reads, and the source of path dependencies.
+- Test helpers select the tests that use them, instead of only themselves.
+- A mention of `audio.jl` no longer counts for `io.jl`, which hid that no test
+  mentions it.
+- Nested, versioned and `Julia`-prefixed environment files select the whole suite.
+- `changed_files` reports paths relative to the package when that is a
+  subdirectory of its repository, and reads non-ASCII names.
+- `select_affected` adds the tests its coverage map cannot clear.
+
+Also:
+
+- Any file below a named directory selects the tests naming that directory. This
+  replaces a rule that only knew `skills/<name>/`.
+- `build_map` records extensions, path dependencies and test helpers as well. It
+  no longer writes `.cov` files or deletes them from the package and the depot.
+- Child processes inherit the caller's environment everywhere, including one set
+  on the server command.
+
 ## 0.1.1
 
 - Add `item_key`, `parse_item_keys`, `ExactSelection`, and `validate_selection`

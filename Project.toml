@@ -1,7 +1,7 @@
 name = "SelectiveTests"
 uuid = "18e2138f-de80-4938-8692-73036667e34d"
 authors = ["nsiccha"]
-version = "0.1.1"
+version = "0.1.2"
 
 [deps]
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"

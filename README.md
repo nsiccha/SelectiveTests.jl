@@ -1,7 +1,8 @@
 # SelectiveTests.jl
 
-Affected-only test selection for Julia packages: given a git range, run
-exactly the tests that could observe the change — instead of the whole suite.
+Affected-only test selection for Julia packages: given a git range, run the
+tests that the change can reach, as far as names and recorded coverage show,
+instead of the whole suite.
 
 Includes reference and coverage-map selection, TestItemRunner file and exact
 item filters, and CLI-subprocess test/web runners.
@@ -83,16 +84,41 @@ The same entry point accepts `--test-item` for focused checks. The exact-item
 contract tests include real child processes to verify nonzero failures and
 captured test/catalog output.
 
-## Quick sketch
+## Selecting by change
 
 ```julia
 using SelectiveTests
-detect_suite(".")                     # TestItemSuite | TestSetSuite | ...
-ch = changed_files(".")               # HEAD~1..HEAD + uncommitted
-sel = select_reference(".", ch)        # Selection(:subset, files, "", notes)
-sel.kind == :full && run_everything() # narrowing failed; reason says why
-sel.kind == :none && skip()           # provably unaffected
+changed = changed_files(".")           # HEAD~1..HEAD + uncommitted
+sel = select_affected(".", changed)    # Selection(kind, files, reason, notes)
+if sel.kind == :subset
+    run_selected(".", sel.files)       # TestItemRunner suites, in-process
+elseif sel.kind == :full
+    @info sel.reason                   # narrowing failed: run the whole suite
+end                                    # :none: nothing to run, see sel.notes
 ```
 
-Selection is conservative throughout: unresolvable changes select everything,
-and only provably-unaffected changes select nothing.
+| Changed file | Selects |
+|---|---|
+| test file | itself, and the tests that use a setup it defines |
+| test helper without tests of its own | the tests that use it, also through other helpers |
+| `src/`, `ext/`, `deps/`, here or in a path dependency | tests that mention its file name or, with a map, execute it |
+| project, manifest, preferences, artifacts and `JuliaTestItems.toml` files; the runner and its helpers | the whole suite |
+| anything else | tests that mention its file name or its directory |
+
+Modified source that no test mentions selects the whole suite, and so does any
+other unmentioned file that package source reads. New files that no test
+mentions, and files that neither tests nor source name, are skipped with a note
+in `sel.notes`. The package may be a subdirectory of its repository.
+
+`select_reference` reads names only. It misses a test that reaches a source file
+without naming it, once another test does name that file. `build_map` closes this
+gap for suites whose files run one at a time: it runs each test file under
+coverage and stores the files it executed in `test/SelectiveTests-map.toml`,
+which `select_affected` then adds. Tests that the map skipped, that failed while
+measured, or that changed since are selected whenever package source changes.
+Rebuild the map as the code moves.
+
+A run counts as passed only when the selected tests ran. `run_selected` throws,
+and `run_selection_subprocess` returns a nonzero code, for a failing test, an
+empty selection, or a file without test items. The subprocess also returns 124
+after its timeout and 128 + n when signal n ended it.
