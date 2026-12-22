@@ -70,13 +70,42 @@ end
     @test any(n -> occursin("no coverage map", n), sel.notes)
 end
 
+@testitem "tests the map cannot clear are selected" setup=[Repos] begin
+    dir = _mkrepo!(Dict("src/foo.jl" => "f() = 1\n", "test/runtests.jl" => "x\n",
+                        ("test/$t.jl" => "# $t\n" for t in ("hit", "clear", "failed", "changed"))...))
+    commit = readchomp(`git -C $dir rev-parse HEAD`)
+    cov = CoverageMap(commit, "t", Dict("test/hit.jl" => ["src/foo.jl"], "test/clear.jl" => String[],
+                                        "test/failed.jl" => String[], "test/changed.jl" => String[]),
+                      String[], ["test/failed.jl"])
+    map_path = joinpath(mktempdir(), "map.toml")
+    save_map(map_path, cov)
+    _modify!(dir, "test/changed.jl")
+    _write!(dir, "test/new.jl", "# new\n")
+    _commit!(dir)
+    sel = select_affected(dir, ChangedFiles(["src/foo.jl"], String[]); map_path=map_path)
+    @test sel.kind == :subset
+    @test sel.files == ["test/changed.jl", "test/failed.jl", "test/hit.jl", "test/new.jl"]
+    @test any(n -> occursin("test/failed.jl", n), sel.notes)
+    # Only package source can reach an unmeasured test.
+    only_test = select_affected(dir, ChangedFiles(["test/clear.jl"], String[]); map_path=map_path)
+    @test only_test.files == ["test/clear.jl"]
+end
+
 @testitem "build_map measures a tiny suite" setup=[MiniPackages] begin
-    dir = _instantiate!(_mktirpkg!("a.jl" => "include(MINI)\n@test MiniP.f1() == 1",
-                                   "b.jl" => "include(MINI)\n@test MiniP.f2() == 2"))
-    out = build_map(dir)
-    cov = load_map(out)
-    @test sort!(collect(keys(cov.map))) == ["test/a.jl", "test/b.jl"]
-    @test cov.map["test/a.jl"] == ["src/MiniP.jl"]
-    @test cov.map["test/b.jl"] == ["src/MiniP.jl"]
-    @test isempty(cov.failures)
+    dir = _instantiate!(_mktirpkg!(
+        "a.jl" => "include(MINI)\n@test MiniP.f1() == 1",
+        # The hits of a child process count, and a failure keeps its hits.
+        "b.jl" => """
+        code = "include(\$(repr(MINI))); MiniP.f2()"
+        run(`\$(Base.julia_cmd()) --startup-file=no -e \$code`)
+        @test false""",
+        "c.jl" => "@test true"))
+    foreign = joinpath(dir, "src", "MiniP.jl.1.cov")
+    write(foreign, "        1 f1() = 1\n")
+    cov = load_map(build_map(dir))
+    @test cov.map == Dict("test/a.jl" => ["src/MiniP.jl"], "test/b.jl" => ["src/MiniP.jl"],
+                          "test/c.jl" => String[])
+    @test cov.failures == ["test/b.jl"]
+    # Another process's coverage files are not ours to read or delete.
+    @test [f for (_, _, fs) in walkdir(dir) for f in fs if endswith(f, ".cov")] == ["MiniP.jl.1.cov"]
 end

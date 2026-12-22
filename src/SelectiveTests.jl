@@ -363,30 +363,6 @@ function collect_src_hits(pkgdir::AbstractString)::Set{String}
     return hits
 end
 
-function _sweep_repo_cov(pkgdir::AbstractString)
-    for sub in ("src", "test")
-        d = joinpath(pkgdir, sub)
-        isdir(d) || continue
-        for (root, _, files) in walkdir(d), f in files
-            endswith(f, ".cov") && rm(joinpath(root, f); force=true)
-        end
-    end
-    for f in readdir(pkgdir)
-        full = joinpath(pkgdir, f)
-        endswith(f, ".cov") && isfile(full) && rm(full; force=true)
-    end
-    return nothing
-end
-
-function _sweep_depot_cov()
-    pkgs = joinpath(DEPOT_PATH[1], "packages")
-    isdir(pkgs) || return nothing
-    for (root, _, files) in walkdir(pkgs), f in files
-        endswith(f, ".cov") && rm(joinpath(root, f); force=true)
-    end
-    return nothing
-end
-
 function save_map(path::AbstractString, cov::CoverageMap)::String
     d = Dict{String,Any}(
         "meta" => Dict{String,Any}(
@@ -418,91 +394,83 @@ end
 
 function _project_name(pkgdir::AbstractString)::String
     pf = joinpath(pkgdir, "Project.toml")
-    isfile(pf) || return ""
-    try
-        return string(get(TOML.parsefile(pf), "name", ""))
-    catch
-        return ""
-    end
+    return isfile(pf) ? get(TOML.parsefile(pf), "name", "") : ""
 end
 
-function _loads_package(path::AbstractString, pkgname::AbstractString)::Bool
-    isempty(pkgname) && return false
-    rx = Regex("^\\s*(using|import)\\s+" * pkgname * "\\b")
-    for line in eachline(path)
-        occursin(rx, line) && return true
-    end
-    return false
-end
+_loads_package(text::AbstractString, pkgname::AbstractString)::Bool =
+    !isempty(pkgname) &&
+    occursin(Regex("^\\s*(?:using|import)\\b[^#\\n]*\\b$(pkgname)\\b", "m"), text)
 
 """
     build_map(pkgdir; out, timeout=180, verbose=false) -> path
 
 Measure the fixture→src coverage map: run each runnable test file once under
-`--code-coverage=user` and record which `.jl` files received hits. Only
-runnable-per-file suites qualify (`TestItemSuite`, `FixtureSuite`);
-`TestSetSuite` is reference-only and errors here. Fixture files that load the
-package under test are skipped (compiling it on a serving host is the
-precompile hazard). Failing files keep their partial coverage and are listed
-in the map trailer.
+`--code-coverage=user` and record which other `.jl` files of the package and
+its path dependencies were executed, child processes started through
+`Base.julia_cmd()` included. Only runnable-per-file suites qualify
+(`TestItemSuite`, `FixtureSuite`); `TestSetSuite` is reference-only and errors
+here. Fixture files that load the package under test are skipped (compiling it
+on a serving host is the precompile hazard). Failing files keep their partial
+coverage and are listed in the map trailer.
 """
 function build_map(pkgdir::AbstractString;
                    out::AbstractString=joinpath(pkgdir, "test", "SelectiveTests-map.toml"),
                    timeout::Real=180, verbose::Bool=false)::String
-    kind = detect_suite(pkgdir)
-    kind == TestSetSuite &&
+    pkgdir = abspath(pkgdir)
+    suite = Suite(pkgdir)
+    suite.kind == TestSetSuite &&
         error("SelectiveTests: per-file coverage needs runnable-per-file suites; $pkgdir is a TestSetSuite (reference-only)")
-    kind == UnknownSuite &&
+    suite.kind == UnknownSuite &&
         error("SelectiveTests: unknown suite layout at $pkgdir")
-    testdir = joinpath(pkgdir, "test")
-    alljl = sort!([_relslash(pkgdir, f) for f in _jl_files(testdir)])
-    pkgname = kind == FixtureSuite ? _project_name(pkgdir) : ""
+    pkgname = suite.kind == FixtureSuite ? _project_name(pkgdir) : ""
+    tests = sort!([f for f in keys(suite.texts) if _runnable(suite, f)])
+    skipped = filter(f -> _loads_package(suite.texts[f], pkgname), tests)
+    runnable = setdiff(tests, skipped)
+    roots = _package_roots(pkgdir)
     m = Dict{String,Vector{String}}()
-    skipped = String[]
-    runnable = String[]
-    for f in alljl
-        absf = joinpath(pkgdir, split(f, '/')...)
-        if !isempty(pkgname) && _loads_package(absf, pkgname)
-            push!(skipped, f)
-            continue
-        end
-        if kind == TestItemSuite && !occursin("@testitem", read(absf, String))
-            # No items: never runs under TIR, so no entry (unlike fixture
-            # suites, TIR has no skipped/absent distinction to preserve).
-            continue
-        end
-        push!(runnable, f)
-    end
     failures = String[]
-    _sweep_repo_cov(pkgdir)
-    _sweep_depot_cov()
     for (i, f) in enumerate(runnable)
-        absf = joinpath(pkgdir, split(f, '/')...)
-        _sweep_repo_cov(pkgdir)
-        ok = _run_one(pkgdir, kind, absf, timeout)
-        hits = collect_src_hits(pkgdir)
-        _sweep_repo_cov(pkgdir)
-        m[f] = sort!(collect(hits))
+        ok, executed = _measure(pkgdir, suite.kind, f, timeout, roots)
+        m[f] = sort!(collect(setdiff(executed, (f,))))
         ok || push!(failures, f)
-        verbose && @info "SelectiveTests: measured" i length(runnable) f hits = length(hits)
+        verbose && @info "SelectiveTests: measured" i length(runnable) f hits = length(m[f])
     end
-    _sweep_repo_cov(pkgdir)
-    _sweep_depot_cov()
-    head = try
-        chomp(_git(pkgdir, `rev-parse HEAD`))
-    catch
-        ""
-    end
+    head = _resolves(pkgdir, "HEAD") ? chomp(_git(pkgdir, `rev-parse HEAD`)) : ""
     save_map(out, CoverageMap(head, string(Libc.time()), m, skipped, failures))
     return out
 end
 
-function _run_one(pkgdir::AbstractString, kind::SuiteKind, absfile::AbstractString,
-                  timeout::Real)::Bool
-    flags = `--code-coverage=user`
-    cmd = kind == TestItemSuite ? _runner_cmd(pkgdir, [absfile]; flags=flags) :
-          `$(_julia()) $flags --project=$pkgdir $absfile`
-    return _run_child(cmd; dir=pkgdir, timeout=timeout) == 0
+# Run one test file; return whether it passed and which files it executed. Each
+# process writes one LCOV tracefile (`%p`) to a private directory. Plain
+# `user` coverage would leave `.cov` files beside every loaded source file,
+# also in the depot and in checkouts other processes are using.
+function _measure(pkgdir, kind::SuiteKind, file, timeout, roots)
+    mktempdir() do traces
+        flags = `--code-coverage=user --code-coverage=$(joinpath(traces, "%p.info"))`
+        cmd = kind == TestItemSuite ? _runner_cmd(pkgdir, [file]; flags=flags) :
+              `$(_julia()) $flags --project=$pkgdir $(joinpath(pkgdir, file))`
+        code = _run_child(cmd; dir=pkgdir, timeout=timeout)
+        return code == 0, _executed_files(traces, roots)
+    end
+end
+
+# The package files with an executed line in the LCOV tracefiles under `traces`.
+function _executed_files(traces::AbstractString, roots)::Set{String}
+    executed = Set{String}()
+    for trace in readdir(traces; join=true)
+        file = ""
+        for line in eachline(trace)
+            if startswith(line, "SF:")
+                file = line[4:end]
+            elseif startswith(line, "DA:") && split(line, ',')[2] != "0"
+                push!(executed, file)
+            end
+        end
+    end
+    # Base files have relative names; dependencies lie outside `roots`.
+    filter!(f -> isabspath(f) && endswith(f, ".jl"), executed)
+    return Set{String}(_relslash(roots[1], f) for f in executed
+                       if _is_source(f, roots) || !startswith(_relslash(roots[1], f), "../"))
 end
 
 """
@@ -519,6 +487,11 @@ select_coverage(cov::CoverageMap, srcpath::AbstractString) =
 Union of the reference signal and the coverage map (default
 `test/SelectiveTests-map.toml`). Without a map, degrades to
 [`select_reference`](@ref) with a note.
+
+When package source changed, a `:subset` also contains every test the map cannot
+clear, with a note: tests it skipped, that failed while measured, or that are
+new or changed since the map's commit. The map does not track source changes
+since then, so rebuild it as the code moves.
 """
 function select_affected(pkgdir::AbstractString, changed::ChangedFiles;
                          map_path::AbstractString=joinpath(pkgdir, "test", "SelectiveTests-map.toml"),
@@ -529,8 +502,28 @@ function select_affected(pkgdir::AbstractString, changed::ChangedFiles;
         return select_reference(pkgdir, changed; notes=mynotes)
     end
     cov = load_map(map_path)
-    return select_reference(pkgdir, changed; notes=mynotes,
-                            coverage=(p -> select_coverage(cov, p)))
+    sel = select_reference(pkgdir, changed; notes=mynotes,
+                           coverage=(p -> select_coverage(cov, p)))
+    roots = _package_roots(pkgdir)
+    source_changed = any(p -> _may_load(p, roots),
+                         Iterators.flatten((changed.modified, changed.added)))
+    sel.kind == :subset && source_changed || return sel
+    unmeasured = setdiff(_unmeasured(pkgdir, cov), sel.files)
+    isempty(unmeasured) && return sel
+    push!(mynotes, "not measured by the coverage map, selected too: " * join(unmeasured, ", "))
+    return Selection(:subset, sort!(vcat(sel.files, unmeasured)), sel.reason, mynotes)
+end
+
+# Runnable test files whose map entry is missing, partial or out of date.
+function _unmeasured(pkgdir::AbstractString, cov::CoverageMap)::Vector{String}
+    stale = copy(cov.failures)
+    if _resolves(pkgdir, cov.generated_at_commit)
+        since = changed_files(pkgdir; base=cov.generated_at_commit)
+        append!(stale, since.modified, since.added)
+    end
+    suite = Suite(pkgdir)
+    return sort!([f for f in keys(suite.texts)
+                  if f != RUNNER && _runnable(suite, f) && (!haskey(cov.map, f) || f in stale)])
 end
 
 # ── TestItemRunner driver ────────────────────────────────────────────────
