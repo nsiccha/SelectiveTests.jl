@@ -95,15 +95,15 @@ end
 
 @testitem "build_map measures a tiny suite" setup=[MiniPackages] begin
     dir = _instantiate!(_mktirpkg!(
-        "a.jl" => "include(MINI)\n@test MiniP.f1() == 1",
+        "a.jl" => "include(MINI)\n@test MiniP.f1(1) == 2",
         # The hits of a child process count, and a failure keeps its hits.
         "b.jl" => """
-        code = "include(\$(repr(MINI))); MiniP.f2()"
+        code = "include(\$(repr(MINI))); MiniP.f2(1)"
         run(`\$(Base.julia_cmd()) --startup-file=no -e \$code`)
         @test false""",
         "c.jl" => "@test true"))
     foreign = joinpath(dir, "src", "MiniP.jl.1.cov")
-    write(foreign, "        1 f1() = 1\n")
+    write(foreign, "        1 f1(x) = x + 1\n")
     cov = load_map(build_map(dir))
     @test cov.map == Dict("test/a.jl" => ["src/MiniP.jl"], "test/b.jl" => ["src/MiniP.jl"],
                           "test/c.jl" => String[])

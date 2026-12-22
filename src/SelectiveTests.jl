@@ -411,7 +411,8 @@ its path dependencies were executed, child processes started through
 (`TestItemSuite`, `FixtureSuite`); `TestSetSuite` is reference-only and errors
 here. Fixture files that load the package under test are skipped (compiling it
 on a serving host is the precompile hazard). Failing files keep their partial
-coverage and are listed in the map trailer.
+coverage and are listed in the map trailer. From Julia 1.13 on, coverage does not
+count calls of functions that only return a constant.
 """
 function build_map(pkgdir::AbstractString;
                    out::AbstractString=joinpath(pkgdir, "test", "SelectiveTests-map.toml"),

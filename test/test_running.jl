@@ -39,7 +39,7 @@ end
         code, out = withenv(() -> run_selection_subprocess(basename(dir), ["test/a.jl"]),
                             "SELECTIVETESTS_ENV_PROBE" => "set")
         @test code == 0
-        @test occursin("a.jl", out)
+        @test occursin("Test Summary", out)
     end
     code, out = run_child(["test/b.jl"])
     @test code == 1

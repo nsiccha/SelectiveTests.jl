@@ -48,7 +48,7 @@ end
         foreach(d -> mkpath(joinpath(dir, d)), ("src", "test"))
         write(joinpath(dir, "Project.toml"),
               "name = \"MiniP\"\nuuid = \"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\"\n")
-        write(joinpath(dir, "src", "MiniP.jl"), "module MiniP\nf1() = 1\nf2() = 2\nend\n")
+        write(joinpath(dir, "src", "MiniP.jl"), "module MiniP\nf1(x) = x + 1\nf2(x) = x + 2\nend\n")
         write(joinpath(dir, "test", "Project.toml"), """
             [deps]
             Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
