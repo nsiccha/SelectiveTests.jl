@@ -13,6 +13,8 @@ export item_key, parse_item_keys, ExactSelection, validate_selection
 
 _relslash(root, path) = replace(relpath(path, root), '\\' => '/')
 
+include("processes.jl")
+include("run_files.jl")
 include("servers.jl")
 include("items.jl")
 
@@ -343,30 +345,6 @@ function load_map(path::AbstractString)::CoverageMap
                        Vector{String}(get(meta, "failures", String[])))
 end
 
-# setenv REPLACES the child environment (no implicit inherit), and a bare
-# JULIA_LOAD_PATH inherited under Pkg.test can hide even stdlibs (observed:
-# `using Pkg` failing with "not found in current path"). Pin a self-contained
-# load path: the active project plus the stdlib dir. Callers that need more of
-# the caller env must merge ENV themselves (with_server_subprocess does).
-function _child_env()::Vector{Pair{String,String}}
-    sep = Sys.iswindows() ? ";" : ":"
-    return ["JULIA_LOAD_PATH" => "@" * sep * "@stdlib"]
-end
-
-function _run_timeout(cmd::Cmd, dir::AbstractString, timeout::Real,
-                      env::Vector{Pair{String,String}}=_child_env())::Bool
-    proc = run(setenv(cmd, env...; dir=dir); wait=false)
-    killer = Timer(timeout) do _
-        try kill(proc) catch end
-    end
-    try
-        wait(proc)
-    finally
-        close(killer)
-    end
-    return success(proc)
-end
-
 function _project_name(pkgdir::AbstractString)::String
     pf = joinpath(pkgdir, "Project.toml")
     isfile(pf) || return ""
@@ -450,17 +428,10 @@ end
 
 function _run_one(pkgdir::AbstractString, kind::SuiteKind, absfile::AbstractString,
                   timeout::Real)::Bool
-    jl = joinpath(Sys.BINDIR, "julia")
-    if kind == TestItemSuite
-        testenv = joinpath(pkgdir, "test")
-        isfile(joinpath(testenv, "Project.toml")) ||
-            error("SelectiveTests: no test environment at $testenv")
-        code = "using TestItemRunner; TestItemRunner.run_tests(\"test\"; filter = ti -> abspath(string(ti.filename)) == abspath(ARGS[1]))"
-        cmd = `$jl --startup-file=no --code-coverage=user --project=$testenv -e $code $absfile`
-    else
-        cmd = `$jl --startup-file=no --code-coverage=user --project=$pkgdir $absfile`
-    end
-    return _run_timeout(cmd, pkgdir, timeout)
+    flags = `--code-coverage=user`
+    cmd = kind == TestItemSuite ? _runner_cmd(pkgdir, [absfile]; flags=flags) :
+          `$(_julia()) $flags --project=$pkgdir $absfile`
+    return _run_child(cmd; dir=pkgdir, timeout=timeout) == 0
 end
 
 """
@@ -493,25 +464,29 @@ end
 
 # ── TestItemRunner driver ────────────────────────────────────────────────
 
+const _RUN_FILES = joinpath(@__DIR__, "run_files.jl")
+
+# The child that runs `files` in the package's own test environment.
+function _runner_cmd(pkgdir::AbstractString, files; flags::Cmd=``)::Cmd
+    testenv = abspath(pkgdir, "test")
+    isfile(joinpath(testenv, "Project.toml")) ||
+        error("SelectiveTests: no test environment at $testenv")
+    return `$(_julia()) $flags --project=$testenv $_RUN_FILES $testenv $(abspath.(pkgdir, files))`
+end
+
 """
     run_selected(pkgdir, files; verbose=false) -> true
 
 Run exactly `files` (repo-relative test paths) in-process through
 TestItemRunner's filename filter. Needs a `TestItemSuite`; throws the
-underlying test failure like `@run_package_tests` does.
+underlying test failure like `@run_package_tests` does. Also throws when
+`files` is empty or one of them holds no test item, so a run that tested
+nothing never counts as a pass.
 """
 function run_selected(pkgdir::AbstractString, files::Vector{String}; verbose::Bool=false)::Bool
     detect_suite(pkgdir) == TestItemSuite ||
         error("SelectiveTests: run_selected needs a TestItemSuite")
-    want = Set(abspath.(joinpath.(pkgdir, files)))
-    testdir = abspath(joinpath(pkgdir, "test"))
-    # Run in a fresh task: testsets live in task-local storage, so without
-    # this an inner run nested inside an outer testset leaks its results
-    # upward and the returned root looks clean while failing.
-    ts = fetch(@async TestItemRunner.run_tests(
-        testdir; filter=ti -> abspath(string(ti.filename)) in want,
-        verbose=verbose))
-    ts.anynonpass && error("SelectiveTests: selection had failing tests")
+    _run_files(joinpath(pkgdir, "test"), joinpath.(pkgdir, files); verbose=verbose)
     return true
 end
 
@@ -520,34 +495,24 @@ end
 
 Run exactly `files` in a fresh `julia --project=test` process (the shape a
 web server uses: no in-process test state). Returns the exit code and the
-captured output. `offline=true` sets `JULIA_PKG_OFFLINE` in the child.
+captured output. The code is 0 only when every file ran and passed; it is 124
+after `timeout` seconds and 128 + n when signal n ended the run. The child
+inherits the caller's environment; `offline=true` also sets `JULIA_PKG_OFFLINE`.
 """
 function run_selection_subprocess(pkgdir::AbstractString, files::Vector{String};
                                   timeout::Real=600, offline::Bool=false)::Tuple{Int,String}
     detect_suite(pkgdir) == TestItemSuite ||
         error("SelectiveTests: run_selection_subprocess needs a TestItemSuite")
-    testenv = joinpath(pkgdir, "test")
-    isfile(joinpath(testenv, "Project.toml")) ||
-        error("SelectiveTests: no test environment at $testenv")
-    code = "using TestItemRunner; " *
-        "try; TestItemRunner.run_tests(\"test\"; filter = ti -> abspath(string(ti.filename)) in Set(abspath.(ARGS))); exit(0); " *
-        "catch err; showerror(stdout, err); println(); exit(1); end"
-    jl = joinpath(Sys.BINDIR, "julia")
-    absfiles = abspath.(joinpath.(pkgdir, files))
-    cmd = `$jl --startup-file=no --project=$testenv -e $code $absfiles`
-    pairs = _child_env()
-    offline && push!(pairs, "JULIA_PKG_OFFLINE" => "true")
-    out = IOBuffer()
-    proc = run(setenv(cmd, pairs...; dir=pkgdir), devnull, out, out; wait=false)
-    killer = Timer(timeout) do _
-        try kill(proc) catch end
+    cmd = _runner_cmd(pkgdir, files)
+    env = offline ? ["JULIA_PKG_OFFLINE" => "true"] : Pair{String,String}[]
+    # A file, not a pipe: a process the tests left behind would hold a pipe
+    # open and keep the run waiting past its timeout.
+    return mktemp() do path, io
+        code = _run_child(cmd; dir=pkgdir, env=env, out=io, err=io, timeout=timeout)
+        code == _TIMEOUT_EXIT && println(io, "SelectiveTests: stopped after $(timeout)s")
+        close(io)
+        return code, read(path, String)
     end
-    try
-        wait(proc)
-    finally
-        close(killer)
-    end
-    return (Int(proc.exitcode), String(take!(out)))
 end
 
 end # module
