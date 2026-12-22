@@ -9,6 +9,7 @@ export CoverageMap
 export build_map, load_map, save_map, select_coverage, select_affected
 export run_selected, run_selection_subprocess
 export with_server_subprocess
+export run_test_items
 export item_key, parse_item_keys, ExactSelection, validate_selection
 
 _relslash(root, path) = replace(relpath(path, root), '\\' => '/')
@@ -17,6 +18,7 @@ include("processes.jl")
 include("run_files.jl")
 include("servers.jl")
 include("items.jl")
+include("command_line.jl")
 
 """
 Suite layout kinds the selector understands.

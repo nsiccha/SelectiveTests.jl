@@ -2,6 +2,11 @@
 
 ## 0.1.2
 
+`run_test_items` is a complete `test/runtests.jl`: it selects test items by
+`--file`, `--name`, `--tag`, `--skip-tag` or exact key, or lists them with `--list`,
+and refuses a selection that would test nothing before any item runs. It needs
+TestItemRunner 1.3.
+
 Runs that tested nothing no longer pass:
 
 - `run_selection_subprocess` returned exit code 0 for a run that was killed or

@@ -4,12 +4,40 @@ Affected-only test selection for Julia packages: given a git range, run the
 tests that the change can reach, as far as names and recorded coverage show,
 instead of the whole suite.
 
-Includes reference and coverage-map selection, TestItemRunner file and exact
-item filters, and CLI-subprocess test/web runners.
+Includes reference and coverage-map selection, a command line for TestItemRunner
+suites, and CLI-subprocess test/web runners.
 
-## Exact item selection
+## Choosing test items on the command line
 
-From version 0.1.1, a package's `test/runtests.jl` can use:
+A complete `test/runtests.jl`:
+
+```julia
+using SelectiveTests
+run_test_items(; root=dirname(@__DIR__))
+```
+
+Without arguments it runs the whole suite. These arguments narrow it:
+
+| Argument | Selects items |
+|---|---|
+| `--file=test/example.jl` | in this file |
+| `--name="an item"` | with this name |
+| `--tag=slow`, `--skip-tag=slow` | with or without this tag |
+| `--test-item="test/example.jl::an item"` | with this exact key |
+| `--list` | prints the keys of the selected items and runs none |
+
+A repeated argument adds alternatives, different arguments narrow each other. A
+misspelled argument, file, name, tag or key, and a selection without items, fail
+before any item runs, also with `--list`.
+
+Packages differ in a few points, which are keywords: `item_flag="--htmxo-test"` for
+an HTMXObjects test catalog, `matches=contains` to select by part of a name or file,
+`tags=all` to need every given tag, and `skip` to leave out items that cannot run
+here, with a reason. `verbose`, `failfast` and `testset` go to TestItemRunner.
+
+## Exact item selection in a runner of your own
+
+A runner that needs other arguments can use the parts:
 
 ```julia
 using TestItemRunner, SelectiveTests
@@ -27,7 +55,7 @@ item once. Quote arguments containing spaces in a shell.
 For an HTMXObjects test catalog, use
 `parse_item_keys(ARGS; flag="--htmxo-test")`. SelectiveTests has no HTMXObjects
 dependency. Other flags are left to the package's adapter; parsing does not
-modify `ARGS`.
+modify `ARGS`. `run_test_items` is built on the same selection.
 
 `item_key(filename, name; root)` (or `item_key(item; root)`) creates a key
 with a file path relative to the chosen root and forward slashes. The name
@@ -80,7 +108,7 @@ julia --project=test -e 'using Pkg; Pkg.develop(path=pwd()); Pkg.instantiate()'
 julia --project=test test/runtests.jl
 ```
 
-The same entry point accepts `--test-item` for focused checks. The exact-item
+The same entry point accepts the arguments above for focused checks. The exact-item
 contract tests include real child processes to verify nonzero failures and
 captured test/catalog output.
 
