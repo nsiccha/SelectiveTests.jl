@@ -1,9 +1,5 @@
 # Child processes: one environment, one way to stop, one exit code.
 
-const _TIMEOUT_EXIT = 124   # what timeout(1) reports
-
-_julia() = `$(joinpath(Sys.BINDIR, "julia")) --startup-file=no`
-
 # The child gets the caller's environment (depot, PATH, service variables).
 # Under Pkg.test an inherited JULIA_LOAD_PATH can hide even the stdlibs, so pin
 # the active project plus the stdlibs. `env` wins over both.
@@ -26,21 +22,4 @@ function _terminate(proc::Base.Process; grace::Real=5)
         kill(proc, Base.SIGKILL)
     wait(proc)
     return nothing
-end
-
-# Run `cmd` to its end, or stop it after `timeout` seconds.
-function _run_child(cmd::Cmd; timeout::Real, kwargs...)::Int
-    proc = _start(cmd; kwargs...)
-    expired = Ref(false)
-    killer = Timer(timeout) do _
-        expired[] = true
-        _terminate(proc)
-    end
-    try
-        wait(proc)
-    finally
-        close(killer)
-        _terminate(proc)
-    end
-    return expired[] ? _TIMEOUT_EXIT : _exit_code(proc)
 end

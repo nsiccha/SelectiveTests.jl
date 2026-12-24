@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.3
+
+Remove the selection of test files by changed files, which no package used:
+`changed_files`, `select_reference`, `select_affected`, the coverage map
+(`build_map`, `load_map`, `save_map`, `select_coverage`), `detect_suite`, and
+their types.
+
+Also remove `run_selected` and `run_selection_subprocess`, which ran such a
+selection. To run single files, use `run_test_items` with `--file=<path>`.
+
 ## 0.1.2
 
 `run_test_items` is a complete `test/runtests.jl`: it selects test items by

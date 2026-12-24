@@ -56,20 +56,24 @@ end
 end
 
 @testitem "crashed server errors fast" setup=[ServerHelpers] begin
-    cmd = `$(_sjl()) --startup-file=no -e "exit(3)"`
-    t0 = time()
-    err = try
-        with_server_subprocess(cmd; ready=() -> false, timeout=60,
-                              out=devnull, err=devnull) do
+    # An exit code, and signal 9 as a shell reports it.
+    for (code, reported) in (("exit(3)", "exit 3"),
+                             ("ccall(:raise, Cint, (Cint,), 9)", "exit 137"))
+        cmd = `$(_sjl()) --startup-file=no -e $code`
+        t0 = time()
+        err = try
+            with_server_subprocess(cmd; ready=() -> false, timeout=60,
+                                  out=devnull, err=devnull) do
+                nothing
+            end
             nothing
+        catch e
+            e
         end
-        nothing
-    catch e
-        e
+        @test err isa ErrorException
+        @test occursin("($reported)", sprint(showerror, err))
+        @test time() - t0 < 30
     end
-    @test err isa ErrorException
-    @test occursin("exit 3", sprint(showerror, err))
-    @test time() - t0 < 30
 end
 
 @testitem "sigterm-ignoring server is sigkilled" setup=[ServerHelpers] begin
