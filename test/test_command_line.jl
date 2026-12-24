@@ -99,9 +99,11 @@ end
     write(joinpath(root, "test", "runtests.jl"),
           "using SelectiveTests\nrun_test_items(; root=dirname(@__DIR__))\n")
     project = dirname(Base.active_project())
-    child(args...) = SelectiveTests._run_child(
-        `$(SelectiveTests._julia()) --project=$project $(joinpath(root, "test", "runtests.jl")) $args`;
-        dir=root, timeout=300)
+    function child(args...)
+        runner = joinpath(root, "test", "runtests.jl")
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$project $runner $args`
+        return Base.run(pipeline(ignorestatus(cmd); stdout=devnull, stderr=devnull)).exitcode
+    end
     @test child("--file=test/a.jl") == 0
     @test child("--name=typo") == 1
     @test child() == 1

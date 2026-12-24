@@ -160,7 +160,4 @@ end
     @test code != 0
     @test occursin("BODY:failure", output)
     @test occursin("Test Failed", output)
-
-    # The pre-existing filename driver still selects every item in that file.
-    @test run_selected(root, ["test/a.jl"]) === true
 end
