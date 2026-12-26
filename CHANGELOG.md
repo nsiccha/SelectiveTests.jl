@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+`run_test_items` now rejects each unknown `--skip-tag` before running or listing
+tests. A tag found only outside the selected files or items is still valid.
+
 ## 0.1.3
 
 Remove the selection of test files by changed files, which no package used:

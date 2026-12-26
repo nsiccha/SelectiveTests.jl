@@ -21,8 +21,10 @@ run_test_items(; root=dirname(@__DIR__))
 | `--test-item=<file>::<name>` | with this exact key |
 | `--list` | prints the keys of the selected items and runs none |
 
-`--name value` works like `--name=value`. A repeated argument adds alternatives,
-different arguments narrow each other.
+`--name value` works like `--name=value`. Repeated selectors add alternatives,
+and different selectors narrow each other. Repeating `--skip-tag` excludes items
+with any of those tags. Every tag named by `--tag` or `--skip-tag` must appear on
+at least one item in the suite, even if other selectors leave that item out.
 
 Before any item runs, an `ArgumentError` refuses unknown arguments, a file, name,
 tag or key that no item has, and a selection without items, also with `--list`.
@@ -55,9 +57,14 @@ function run_test_items(args=ARGS; root::AbstractString,
 
     unmatched = Set("$flag=$value" for flag in ("--file", "--name", "--tag")
                                    for value in values[flag])
+    tag_symbol(tag) = Symbol(lstrip(tag, ':'))
+    excluded_tags = Set(tag_symbol(tag) for tag in values["--skip-tag"])
+    unseen_exclusions = copy(excluded_tags)
     skipped = Dict{String,String}()
     function allowed(item)
         key = item_key(item; root=root)
+        # A tag on an item outside the selection still validates an exclusion.
+        isempty(unseen_exclusions) || setdiff!(unseen_exclusions, item.tags)
         # Test every value, not only up to the first hit: each must match some item.
         function hits(test, flag)
             map(values[flag]) do value
@@ -66,12 +73,12 @@ function run_test_items(args=ARGS; root::AbstractString,
                 return hit
             end
         end
-        has_tag(tag) = Symbol(lstrip(tag, ':')) in item.tags
         files = hits(file -> matches(first(_item_parts(key)), file), "--file")
         names = hits(name -> matches(item.name, name), "--name")
-        tagged = hits(has_tag, "--tag")
+        tagged = hits(tag -> tag_symbol(tag) in item.tags, "--tag")
         (isempty(files) || any(files)) && (isempty(names) || any(names)) &&
-            (isempty(tagged) || tags(tagged)) && !any(has_tag, values["--skip-tag"]) ||
+            (isempty(tagged) || tags(tagged)) &&
+            (isempty(excluded_tags) || isdisjoint(excluded_tags, item.tags)) ||
             return false
         reason = skip(item)
         reason === nothing || (skipped[key] = reason)
@@ -80,6 +87,9 @@ function run_test_items(args=ARGS; root::AbstractString,
     selection = ExactSelection(values[item_flag]; root=root, filter=allowed)
 
     function check()
+        for tag in values["--skip-tag"]
+            tag_symbol(tag) in unseen_exclusions && push!(unmatched, "--skip-tag=$tag")
+        end
         isempty(unmatched) || throw(ArgumentError(
             "SelectiveTests: no test item matches " * join(sort!(collect(unmatched)), ", ")))
         validate_selection(selection; require_selected=false)

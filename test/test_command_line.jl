@@ -75,6 +75,19 @@ end
     @test listed("--test-item=$b") == [b]
 end
 
+@testitem "skip tags are checked across the whole suite" setup=[CommandLine] begin
+    # The only :net item also has :slow. Both exclusions must be recognized.
+    both = ("--skip-tag=:slow", "--skip-tag", "net")
+    @test run(both...) == ["a.jl/same"]
+    @test listed(both...) == ["test/a.jl::same"]
+
+    # :net occurs only in a.jl, outside both of these selections.
+    for selector in ("--file=test/b.jl", "--test-item=test/b.jl::same")
+        @test run(selector, "--skip-tag=net") == ["b.jl/same"]
+        @test listed(selector, "--skip-tag=net") == ["test/b.jl::same"]
+    end
+end
+
 @testitem "command line refuses before any item runs" setup=[CommandLine] begin
     known = "--test-item=test/a.jl::same"
     for list in ((), ("--list",))
@@ -82,6 +95,10 @@ end
         @test occursin("--name=typo", refused("--name=same", "--name=typo", list...))
         @test occursin("--file=test/c.jl", refused("--file=test/c.jl", list...))
         @test occursin("--tag=typo", refused("--tag=typo", list...))
+        # An unknown exclusion could run the tests the caller meant to skip (1tnvv4i).
+        @test occursin("--skip-tag=slwo", refused("--skip-tag=slwo", list...))
+        @test occursin("--skip-tag=slwo", refused("--skip-tag=slow", "--skip-tag=slwo", list...))
+        @test occursin("--skip-tag=:nett", refused("--file=test/b.jl", "--skip-tag=:nett", list...))
         @test occursin("test/c.jl::same", refused(known, "--test-item=test/c.jl::same", list...))
         @test occursin("zero tests", refused(known, "--tag=slow", list...))
         @test occursin("zero tests", refused("--skip-tag=slow", "--skip-tag=fast", list...))

@@ -22,9 +22,14 @@ Without arguments it runs the whole suite. These arguments narrow it:
 | `--test-item="test/example.jl::an item"` | with this exact key |
 | `--list` | prints the keys of the selected items and runs none |
 
-A repeated argument adds alternatives, different arguments narrow each other. A
-misspelled argument, file, name, tag or key, and a selection without items, fail
-before any item runs, also with `--list`.
+Repeated selectors add alternatives, and different selectors narrow each other.
+Repeating `--skip-tag` excludes items with **any** of those tags. Every tag
+named by `--tag` or `--skip-tag` must appear on at least one item in the suite.
+For example, `--file=test/example.jl --skip-tag=slow` is valid even if only
+another file has slow tests.
+
+A misspelled argument, file, name, tag or key fails before any item runs,
+including with `--list`. A selection that leaves no items also fails.
 
 Packages differ in a few points, which are keywords: `item_flag="--htmxo-test"` for
 an HTMXObjects test catalog, `matches=contains` to select by part of a name or file,
