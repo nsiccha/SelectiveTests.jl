@@ -1,7 +1,7 @@
 name = "SelectiveTests"
 uuid = "18e2138f-de80-4938-8692-73036667e34d"
 authors = ["nsiccha"]
-version = "0.1.3"
+version = "0.1.4"
 
 [deps]
 TestItemRunner = "f8b46487-2199-4994-9208-9a1283c18c0a"
